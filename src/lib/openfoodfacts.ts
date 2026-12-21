@@ -10,6 +10,11 @@
 import type { FoodPer100g, OpenFoodFactsProduct, VeganConfidence } from '@/types';
 import { cacheOffProduct, getCachedOffProduct } from '@/db/database';
 import { deviceLanguage, preferredLanguages } from '@/utils/locale';
+import {
+  ANIMAL_KEYWORDS,
+  VEGAN_POSITIVE_KEYWORDS,
+  explainVeganStatus,
+} from '@/utils/veganExplanation';
 
 const BASE_URL = 'https://world.openfoodfacts.net';
 
@@ -47,6 +52,9 @@ function offFields(): string {
     'nova_group',
     'ingredients_text',
     'ingredients_analysis_tags',
+    'allergens_tags',
+    'traces_tags',
+    'last_modified_t',
     ...localized,
   ].join(',');
 }
@@ -132,33 +140,6 @@ export async function searchProducts(
 
 // ── Detección de vegano ─────────────────────────────────────────────────────
 
-const ANIMAL_KEYWORDS = [
-  'pollo', 'pavo', 'ternera', 'cerdo', 'cordero', 'buey', 'vaca',
-  'jamón serrano', 'jamón ibérico', 'jamón cocido',
-  'atún claro', 'salmón ahumado', 'anchoas', 'bacalao', 'merluza',
-  'gambas', 'langostino', 'pulpo', 'calamar', 'mejillón',
-  'huevo campero', 'huevos de gallina',
-  'leche entera', 'leche semidesnatada', 'leche desnatada',
-  'queso manchego', 'queso curado', 'mozzarella di bufala',
-  'yogur griego', 'yogur natural',
-  'mantequilla de vaca', 'nata para montar',
-  'chicken', 'turkey', 'beef', 'pork', 'lamb', 'duck',
-  'cow milk', 'goat milk', 'whey', 'casein', 'lactose',
-  'egg white', 'egg yolk',
-  'tuna fish', 'salmon fillet', 'shrimp', 'prawn',
-  'gelatin', 'gelatina', 'colágeno', 'collagen',
-];
-
-const VEGAN_POSITIVE_KEYWORDS = [
-  'vegano', 'vegana', 'vegan', 'vegetal', 'vegetariano', 'vegetariana',
-  'plant-based', 'plant based', 'a base de plantas',
-  'soja', 'soy', 'tofu', 'seitán', 'seitan', 'tempeh',
-  'avena', 'oat', 'almendra', 'almond', 'coco', 'coconut',
-  'arroz', 'rice', 'guisante', 'pea protein', 'proteína de guisante',
-  'heura', 'beyond', 'impossible', 'garden gourmet',
-  'sin lactosa vegetal', 'alternativa vegetal',
-];
-
 export function isProductVegan(product: OpenFoodFactsProduct): boolean {
   return (product.labels_tags || []).some(
     (tag) => tag === 'en:vegan' || tag === 'en:vegan-society'
@@ -166,25 +147,14 @@ export function isProductVegan(product: OpenFoodFactsProduct): boolean {
 }
 
 /**
- * Confianza en que un producto sea vegano. Combina tres señales, de más a
- * menos fiable:
- *   1. Etiqueta de la comunidad (`en:vegan`) — la más fiable.
- *   2. Análisis automático de ingredientes de OFF (`ingredients_analysis_tags`).
- *   3. Heurística por palabras clave en nombre/marca (último recurso).
+ * Confianza en que un producto sea vegano. Delega en
+ * `explainVeganStatus()` (única fuente de verdad): sello, análisis de
+ * ingredientes y heurística por nombre, con los motivos conservados para
+ * poder explicar el veredicto. Si sello y análisis se contradicen, ya no
+ * gana el sello en silencio: baja a `medium` («parece apto»).
  */
 export function getVeganConfidence(product: OpenFoodFactsProduct): VeganConfidence {
-  const labels = product.labels_tags || [];
-  const analysis = product.ingredients_analysis_tags || [];
-
-  if (labels.some((t) => t === 'en:vegan' || t === 'en:vegan-society')) return 'high';
-  if (analysis.includes('en:non-vegan')) return 'low';
-  if (analysis.includes('en:vegan')) return 'high';
-
-  const combined = `${product.product_name} ${product.brands}`.toLowerCase();
-  if (ANIMAL_KEYWORDS.some((kw) => combined.includes(kw.toLowerCase()))) return 'low';
-  if (analysis.includes('en:maybe-vegan')) return 'medium';
-  if (VEGAN_POSITIVE_KEYWORDS.some((kw) => combined.includes(kw.toLowerCase()))) return 'medium';
-  return 'unknown';
+  return explainVeganStatus(product).confidence;
 }
 
 /**
@@ -468,6 +438,9 @@ export function normalizeProduct(raw: any): OpenFoodFactsProduct {
     categories_tags: Array.isArray(raw.categories_tags) ? raw.categories_tags : [],
     labels_tags: Array.isArray(raw.labels_tags) ? raw.labels_tags : [],
     ingredients_analysis_tags: Array.isArray(raw.ingredients_analysis_tags) ? raw.ingredients_analysis_tags : [],
+    allergens_tags: Array.isArray(raw.allergens_tags) ? raw.allergens_tags : [],
+    traces_tags: Array.isArray(raw.traces_tags) ? raw.traces_tags : [],
+    last_modified_t: numberOrNull(raw.last_modified_t),
     nutriments: {
       // Macros: 0 cuando faltan (siempre número)
       'energy-kcal_100g': numberOrZero(n['energy-kcal_100g']),
