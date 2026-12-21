@@ -39,7 +39,11 @@ export type AnalyticsEvent =
   // uso de su único siguiente paso. Props sólo `state` (+ `meal_type` en el
   // toque) — nunca alimentos, kcal ni ningún dato nutricional o personal.
   | 'dashboard_viewed'
-  | 'next_step_tapped';
+  | 'next_step_tapped'
+  // «¿Por qué es apto?» y tarjeta compartible: props sólo `status`
+  // (apto/parece/no_apto/sin_datos), nunca producto, barcode ni usuario.
+  | 'vegan_why_opened'
+  | 'product_card_shared';
 
 /**
  * Best-effort por defecto: nunca lanza al llamador, y quien no le interesa

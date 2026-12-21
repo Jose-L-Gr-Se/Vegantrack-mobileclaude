@@ -48,6 +48,23 @@ describe('normalizeProduct', () => {
     expect(p.nutriments['energy-kcal_100g']).toBe(42);
     expect(p.nutriments.calcium_100g).toBe(0.12);
   });
+
+  it('conserva alérgenos, trazas y fecha del dato; ausentes → listas vacías/null', () => {
+    const p = normalizeProduct({
+      ...rawProduct,
+      allergens_tags: ['en:milk'],
+      traces_tags: ['en:eggs'],
+      last_modified_t: 1797854400,
+    });
+    expect(p.allergens_tags).toEqual(['en:milk']);
+    expect(p.traces_tags).toEqual(['en:eggs']);
+    expect(p.last_modified_t).toBe(1797854400);
+
+    const bare = normalizeProduct({ code: 'x', product_name: 'Y', nutriments: {} });
+    expect(bare.allergens_tags).toEqual([]);
+    expect(bare.traces_tags).toEqual([]);
+    expect(bare.last_modified_t).toBeNull();
+  });
 });
 
 describe('productToFoodPer100g', () => {
@@ -125,6 +142,14 @@ describe('getVeganConfidence', () => {
         make({ product_name: 'Bebida de soja', ingredients_analysis_tags: ['en:non-vegan'] })
       )
     ).toBe('low');
+  });
+
+  it('sello vegano contradicho por análisis non-vegan → medium, no high', () => {
+    expect(
+      getVeganConfidence(
+        make({ labels_tags: ['en:vegan'], ingredients_analysis_tags: ['en:non-vegan'] })
+      )
+    ).toBe('medium');
   });
 
   it('análisis OFF vegan → high aunque no haya sello', () => {

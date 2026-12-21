@@ -22,6 +22,10 @@ import { Button, Input, Pill, ProgressRing } from '@/components/ui';
 import { BottomSheet } from '@/components/BottomSheet';
 import { EcoScoreBadge, NovaBadge, NutriScoreBadge } from '@/components/ScoreBadges';
 import { ScoreInfoSheet, type ScoreKind } from '@/components/ScoreInfoSheet';
+import { VeganWhySheet } from '@/components/VeganWhySheet';
+import { ShareProductCard } from '@/components/ShareProductCard';
+import { explainVeganStatus } from '@/utils/veganExplanation';
+import { shareProductCard } from '@/utils/shareProductCard';
 import { radii, semantic, spacing, useTheme } from '@/theme';
 import { buildEntry, mealTypeForHour } from '@/utils/foodEntry';
 import { track } from '@/lib/analytics';
@@ -245,6 +249,10 @@ export function ProductDetailSheet({
   const [busy, setBusy] = useState(false);
   const [imageBroken, setImageBroken] = useState(false);
   const [infoKind, setInfoKind] = useState<ScoreKind | null>(null);
+  const [whyVisible, setWhyVisible] = useState(false);
+  const [sharingCard, setSharingCard] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const shareCardRef = useRef<View>(null);
 
   // Ediciones manuales de macros — sólo relevantes cuando la estimación de
   // foto-IA resulta 'impossible' (ver más abajo). Se guarda el texto tal
@@ -358,7 +366,16 @@ export function ProductDetailSheet({
     if (!baseFood) return;
     const needsRich =
       !baseFood.nutriscore_grade && !baseFood.ecoscore_grade && !baseFood.nova_group && !baseFood.ingredients_text;
-    if (!offProductProp && baseFood.barcode && baseFood.source === 'openfoodfacts' && needsRich) {
+    // Sin `offProductProp` (recientes/entradas guardadas) se recupera la
+    // ficha OFF también cuando ya hay scores: sin ella no hay explicación
+    // «¿Por qué es apto?» ni tarjeta compartible. En edición del diario
+    // basta el enriquecido clásico de indicadores.
+    if (
+      !offProductProp &&
+      baseFood.barcode &&
+      baseFood.source === 'openfoodfacts' &&
+      (needsRich || !isEdit)
+    ) {
       let cancelled = false;
       void getProductByBarcode(baseFood.barcode).then((p) => {
         if (cancelled || !p) return;
@@ -534,6 +551,35 @@ export function ProductDetailSheet({
   };
 
   const canAlt = !isEdit && !!offProduct && canSuggestVeganAlternative(offProduct) && !!onShowAlternatives;
+
+  // «¿Por qué es apto?» + tarjeta compartible: solo productos OFF con
+  // código que coincida con el alimento mostrado. Nunca foto-IA, nunca
+  // corrección manual y nunca edición del diario como si fuera veredicto.
+  const matchedOffProduct =
+    offProduct && food.barcode && offProduct.code === food.barcode ? offProduct : null;
+  const veganExplanation =
+    matchedOffProduct && !isAiPhoto && veganOverride === null
+      ? explainVeganStatus(matchedOffProduct)
+      : null;
+  const canShareCard =
+    !!matchedOffProduct && !!veganExplanation && !isEdit && food.source === 'openfoodfacts';
+
+  const handleShareCard = async () => {
+    if (!canShareCard || sharingCard || !veganExplanation) return;
+    setSharingCard(true);
+    setShareError(null);
+    // Pequeña espera para que la foto del producto de la tarjeta oculta
+    // termine de cargar antes de capturarla; si no carga, la tarjeta se
+    // genera sin foto en vez de bloquear el compartir.
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const { error: shareErr } = await shareProductCard(shareCardRef);
+    setSharingCard(false);
+    if (shareErr) {
+      setShareError(shareErr);
+    } else {
+      track('product_card_shared', { status: veganExplanation.status });
+    }
+  };
   const hasAnyScore = !!(food.nutriscore_grade || food.ecoscore_grade || food.nova_group);
   const heroImage = food.image_large_url || food.image_url;
 
@@ -643,12 +689,36 @@ export function ProductDetailSheet({
             )}
             {food.brand ? <Text style={{ color: t.textMuted, fontSize: 13 }}>{food.brand}</Text> : null}
             <View style={{ flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap', marginTop: 4 }}>
-              {effectiveFood.is_vegan ? <Pill text="Apto para veganos" color={semantic.success} /> : null}
-              {confidence === 'medium' ? (
+              {veganExplanation ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${veganExplanation.headline}. ¿Por qué?`}
+                  onPress={() => {
+                    track('vegan_why_opened', { status: veganExplanation.status });
+                    setWhyVisible(true);
+                  }}
+                  hitSlop={6}
+                >
+                  <Pill
+                    text={`${veganExplanation.headline} · ¿Por qué?`}
+                    color={
+                      veganExplanation.status === 'apto'
+                        ? semantic.success
+                        : veganExplanation.status === 'parece'
+                          ? semantic.warning
+                          : veganExplanation.status === 'no_apto'
+                            ? semantic.danger
+                            : t.textMuted
+                    }
+                  />
+                </Pressable>
+              ) : confidence === 'medium' ? (
                 <Pill text="Parece apto para veganos" color={semantic.warning} />
               ) : confidence === 'low' ? (
                 <Pill text="No apto para veganos" color={semantic.danger} />
-              ) : confidence === 'unknown' && !effectiveFood.is_vegan ? (
+              ) : effectiveFood.is_vegan ? (
+                <Pill text="Apto para veganos" color={semantic.success} />
+              ) : confidence === 'unknown' ? (
                 <Pill text="Sin datos suficientes" color={t.textMuted} />
               ) : null}
             </View>
@@ -1069,8 +1139,61 @@ export function ProductDetailSheet({
             </Text>
           </Pressable>
         ) : null}
+
+        {/* ── Tarjeta compartible (solo OFF con código) ─────────── */}
+        {canShareCard ? (
+          <View style={{ gap: spacing.xs }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Compartir tarjeta del producto"
+              onPress={handleShareCard}
+              disabled={sharingCard}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: spacing.sm,
+                paddingVertical: spacing.md,
+                borderRadius: radii.lg,
+                borderWidth: 1.5,
+                borderColor: t.primary,
+                backgroundColor: t.primarySoft,
+                opacity: sharingCard ? 0.5 : 1,
+              }}
+            >
+              <Ionicons name={'share-outline' as never} size={16} color={t.primary} />
+              <Text style={{ color: t.primary, fontWeight: '700', fontSize: 14 }}>
+                {sharingCard ? 'Generando tarjeta…' : 'Compartir tarjeta'}
+              </Text>
+            </Pressable>
+            {shareError ? (
+              <Text style={{ color: semantic.danger, fontSize: 12 }}>{shareError}</Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
+      {/* Tarjeta fuera de pantalla, lista para capturar a 1080×1350. */}
+      {canShareCard && matchedOffProduct && veganExplanation ? (
+        <View
+          pointerEvents="none"
+          style={{ position: 'absolute', left: -10000, top: 0 }}
+        >
+          <ShareProductCard
+            ref={shareCardRef}
+            product={matchedOffProduct}
+            explanation={veganExplanation}
+          />
+        </View>
+      ) : null}
+
+      <VeganWhySheet
+        explanation={veganExplanation}
+        productName={matchedOffProduct?.product_name}
+        lastModifiedT={matchedOffProduct?.last_modified_t}
+        visible={whyVisible}
+        onClose={() => setWhyVisible(false)}
+      />
       <ScoreInfoSheet kind={infoKind} visible={infoKind !== null} onClose={() => setInfoKind(null)} />
     </BottomSheet>
   );

@@ -78,6 +78,12 @@ export interface OpenFoodFactsProduct {
   labels_tags: string[];
   /** Análisis automático de OFF: 'en:vegan' | 'en:non-vegan' | 'en:maybe-vegan'… */
   ingredients_analysis_tags?: string[];
+  /** Alérgenos declarados en OFF (`en:milk`, `en:eggs`…), si los hay. */
+  allergens_tags?: string[];
+  /** Posibles trazas declaradas en OFF, si las hay. */
+  traces_tags?: string[];
+  /** Última modificación de la ficha en OFF (segundos Unix), si consta. */
+  last_modified_t?: number | null;
   ingredients_text?: string | null;
   /** Etiquetas de calidad: A-E (Nutri-Score y Eco-Score) y 1-4 (NOVA). */
   nutriscore_grade?: 'a' | 'b' | 'c' | 'd' | 'e' | null;
