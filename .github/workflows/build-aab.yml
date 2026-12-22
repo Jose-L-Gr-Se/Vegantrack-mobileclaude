@@ -27,7 +27,7 @@ jobs:
           java-version: 21
 
       - uses: android-actions/setup-android@v4
-          with:
+        with:
           packages: platform-tools
 
       - name: Bump versionCode in app.json
